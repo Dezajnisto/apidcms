@@ -366,32 +366,88 @@ class FrontController {
     }
 
     /**
-     * Вставить иконку в `<head>`, если тема этого не сделала.
+     * Иконка в `<head>`: один владелец разметки — ядро.
      *
-     * Работает на готовом HTML, потому что шаблон принадлежит теме, а тем у
-     * нас больше, чем ядер. Ищем именно `<link rel="icon">`: если тема его
-     * отдала — не трогаем ничего, чтобы не перебить её выбор.
+     * Правило простое и объяснимое: **явная настройка старше темы, тема
+     * старше генерации**. Отсюда три случая:
+     *
+     *  1. `site_favicon` задан — ставим ИМЕННО его, а `<link rel="icon">` из
+     *     темы убираем. Иначе получается две иконки в одном `<head>`, и какая
+     *     победит — решает браузер, а не админ. Заодно уходит тема-ная
+     *     ошибка: шаблоны тем писали `type="image/x-icon"` при любом файле,
+     *     из-за чего SVG/PNG часть браузеров игнорирует (так было на bajto:
+     *     JPG с типом x-icon).
+     *  2. `site_favicon` пуст, тема вывела свою иконку (например захардкоженную
+     *     в шаблоне) — не трогаем: это осознанный выбор автора темы.
+     *  3. Ничего нет — ставим сгенерированную букву.
+     *
+     * Ищем теги регуляркой, а не `strpos`: у тем встречаются и одинарные
+     * кавычки, и `rel="shortcut icon"` — по одной строке их не поймать, и
+     * тогда в `<head>` оказывались бы две иконки.
      */
     private function injectSiteIcon(string $html, array $icon): string {
-        if ($icon['href'] === '' || stripos($html, 'rel="icon"') !== false) {
+        if ($icon['href'] === '') {
             return $html;
         }
+        $themeHasIcon = $this->countIconTags($html) > 0;
+
+        if (empty($icon['generated'])) {
+            // Явная настройка: свои теги темы убираем, ставим канонический.
+            $html = $this->removeIconTags($html);
+        } elseif ($themeHasIcon) {
+            // Настройки нет, но тема иконку задала — уважаем её выбор.
+            return $html;
+        }
+
         $type = $icon['type'] !== '' ? ' type="' . htmlspecialchars($icon['type'], ENT_QUOTES) . '"' : '';
         $tags = '<link rel="icon"' . $type . ' href="' . htmlspecialchars($icon['href'], ENT_QUOTES) . '">';
-        // `apple-touch-icon` — только для сгенерированной SVG-иконки: файл
-        // из настройки человек мог положить как .ico, и iOS такой не примет.
         if (!empty($icon['generated'])) {
             $tags .= '<link rel="apple-touch-icon" href="' . htmlspecialchars($icon['href'], ENT_QUOTES) . '">';
         }
         if (!empty($icon['theme'])) {
             $tags .= '<meta name="theme-color" content="' . htmlspecialchars((string)$icon['theme'], ENT_QUOTES) . '">';
         }
-        // `</head>` есть у любой валидной страницы; если его нет — отдаём как есть.
         $pos = stripos($html, '</head>');
         if ($pos === false) {
             return $html;
         }
         return substr($html, 0, $pos) . $tags . substr($html, $pos);
+    }
+
+    /**
+     * Является ли тег иконкой сайта (`rel="icon"`, `rel="shortcut icon"`).
+     *
+     * Проверяем `rel` по токенам, а не подстрокой: `apple-touch-icon` тоже
+     * содержит «icon», но иконкой вкладки не является. Подстрочный поиск
+     * принял бы его за favicon и оставил сайт вообще без иконки — ровно та
+     * ошибка, из-за которой я переписал это место на токены.
+     */
+    private function isIconTag(string $tag): bool {
+        if (!preg_match('/\brel\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))/i', $tag, $m)) {
+            return false;
+        }
+        $value = $m[2] !== '' ? $m[2] : ($m[3] !== '' ? $m[3] : ($m[4] ?? ''));
+        foreach (preg_split('/\s+/', trim($value)) ?: [] as $token) {
+            if (strcasecmp($token, 'icon') === 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Сколько иконок темы в готовом HTML. */
+    private function countIconTags(string $html): int {
+        preg_match_all('/<link\b[^>]*>/i', $html, $m);
+        return count(array_filter($m[0] ?? [], fn($tag) => $this->isIconTag($tag)));
+    }
+
+    /** Убрать иконки темы, чтобы не было двух источников правды в одном `<head>`. */
+    private function removeIconTags(string $html): string {
+        return (string)preg_replace_callback(
+            '/<link\b[^>]*>\s*/i',
+            fn($m) => $this->isIconTag($m[0]) ? '' : $m[0],
+            $html,
+        );
     }
 
     public function getSetting($key) {

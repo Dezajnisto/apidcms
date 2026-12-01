@@ -283,6 +283,117 @@ class FrontController {
     /**
      * Получить настройку
      */
+    /**
+     * Иконка сайта: что положить в `<link rel="icon">`.
+     *
+     * Два источника, в порядке старшинства:
+     *
+     *  1. **Файл из настройки `site_favicon`** — так хотят бренд. Тогда тип
+     *     определяем по расширению (svg/png/ico/webp/jpeg), а путь считаем
+     *     тем же `asset()`, что и в шаблоне — иначе картинка из `/storage/...`
+     *     не найдётся.
+     *  2. **Сгенерированная иконка-буква** — если файла нет. Первая буква
+     *     названия сайта на скруглённом квадрате. Это не «дизайн», а
+     *     отличимый знак вкладки: без него все сайты выглядят одинаково
+     *     (белый лист), а положить файл на 16 сайтов сразу нечем.
+     *     Цвет фона — настройка `site_icon_color`, иначе тёмный нейтральный.
+     *
+     * Возвращает массив, а не строку, потому что шаблону нужны ещё тип и
+     * `theme-color` — вставлять их второй функцией значило бы дважды
+     * разбирать одну и ту же настройку.
+     *
+     * @return array{href:string, type:string, generated:bool, theme:?string}
+     */
+    public function siteIcon(): array {
+        $raw = trim((string)$this->getSetting('site_favicon'));
+
+        if ($raw !== '') {
+            $pathOnly = (string)(parse_url($raw, PHP_URL_PATH) ?: $raw);
+            $ext = strtolower((string)pathinfo($pathOnly, PATHINFO_EXTENSION));
+            $types = [
+                'svg' => 'image/svg+xml',
+                'png' => 'image/png',
+                'ico' => 'image/x-icon',
+                'webp' => 'image/webp',
+                'jpg' => 'image/jpeg',
+                'jpeg' => 'image/jpeg',
+            ];
+            // Внешний адрес оставляем как есть: он уже абсолютный и не наш.
+            $href = preg_match('#^(https?:)?//#i', $raw) ? $raw : $this->generateAssetUrl($raw);
+            return [
+                'href' => $href,
+                'type' => $types[$ext] ?? '',
+                'generated' => false,
+                'theme' => $this->getSetting('site_icon_color') ?: null,
+            ];
+        }
+
+        $title = (string)($this->getSetting('site_title') ?: 'Сайт');
+        // Первая буква или цифра названия: эмодзи и знаки препинания не годятся.
+        $letter = '';
+        if (preg_match('/[\p{L}\p{N}]/u', $title, $m)) {
+            $letter = mb_strtoupper($m[0], 'UTF-8');
+        }
+        $color = trim((string)$this->getSetting('site_icon_color'));
+        // Проверяем формат: значение идёт прямо в SVG, и мусор там всё сломает.
+        if (!preg_match('/^#[0-9a-fA-F]{6}$/', $color)) {
+            $color = '#1c1917';
+        }
+        $letter = htmlspecialchars($letter, ENT_QUOTES | ENT_XML1, 'UTF-8');
+        /**
+         * Цвет буквы — от яркости фона.
+         *
+         * Без этого на светлом фоне (например янтарном) белая буква сливается:
+         * иконка выглядит как пустой квадрат.
+         */
+        $r = hexdec(substr($color, 1, 2));
+        $g = hexdec(substr($color, 3, 2));
+        $b = hexdec(substr($color, 5, 2));
+        $luma = (0.299 * $r + 0.587 * $g + 0.114 * $b) / 255;
+        $ink = $luma > 0.6 ? '#0c0a09' : '#fafaf9';
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+            . '<rect width="32" height="32" rx="7" fill="' . $color . '"/>'
+            . '<text x="16" y="23" font-family="system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif" '
+            . 'font-size="19" font-weight="700" fill="' . $ink . '" text-anchor="middle">' . $letter . '</text>'
+            . '</svg>';
+
+        return [
+            'href' => 'data:image/svg+xml,' . rawurlencode($svg),
+            'type' => 'image/svg+xml',
+            'generated' => true,
+            'theme' => $color,
+        ];
+    }
+
+    /**
+     * Вставить иконку в `<head>`, если тема этого не сделала.
+     *
+     * Работает на готовом HTML, потому что шаблон принадлежит теме, а тем у
+     * нас больше, чем ядер. Ищем именно `<link rel="icon">`: если тема его
+     * отдала — не трогаем ничего, чтобы не перебить её выбор.
+     */
+    private function injectSiteIcon(string $html, array $icon): string {
+        if ($icon['href'] === '' || stripos($html, 'rel="icon"') !== false) {
+            return $html;
+        }
+        $type = $icon['type'] !== '' ? ' type="' . htmlspecialchars($icon['type'], ENT_QUOTES) . '"' : '';
+        $tags = '<link rel="icon"' . $type . ' href="' . htmlspecialchars($icon['href'], ENT_QUOTES) . '">';
+        // `apple-touch-icon` — только для сгенерированной SVG-иконки: файл
+        // из настройки человек мог положить как .ico, и iOS такой не примет.
+        if (!empty($icon['generated'])) {
+            $tags .= '<link rel="apple-touch-icon" href="' . htmlspecialchars($icon['href'], ENT_QUOTES) . '">';
+        }
+        if (!empty($icon['theme'])) {
+            $tags .= '<meta name="theme-color" content="' . htmlspecialchars((string)$icon['theme'], ENT_QUOTES) . '">';
+        }
+        // `</head>` есть у любой валидной страницы; если его нет — отдаём как есть.
+        $pos = stripos($html, '</head>');
+        if ($pos === false) {
+            return $html;
+        }
+        return substr($html, 0, $pos) . $tags . substr($html, $pos);
+    }
+
     public function getSetting($key) {
         $result = $this->database->query(
             "SELECT setting_value FROM system_settings WHERE setting_key = ?",
@@ -763,6 +874,8 @@ class FrontController {
         $data['_GET'] = $_GET;
         $data['navigation'] = $this->getNavigation();
         $data['site_title'] = $this->getSetting('site_title') ?: 'Мой сайт';
+        // Иконка вкладки — тем же объектом, что уходит в шаблон и в инъекцию.
+        $data['site_icon'] = $this->siteIcon();
         $data['site_description'] = $this->getSetting('site_description') ?: 'Описание сайта';
         $data['custom_css'] = $this->getSetting('custom_css') ?: '';
         $data['css_version'] = $this->getSetting('custom_css_version') ?: '1';
@@ -787,6 +900,19 @@ class FrontController {
         }
         
         $html = $this->twig->render($template, $data);
+        /**
+         * Иконка сайта — после рендера, а не только в шаблоне.
+         *
+         * Почему так: `base.html.twig` принадлежит теме, а не ядру, и у 16
+         * сайтов свои копии. Правка шаблона ядра до них не доедет, а без
+         * иконки вкладка браузера выглядит как «лист бумаги» — ровно на это и
+         * было замечание 02.12.2026.
+         *
+         * Поэтому если тема про иконку не позаботилась (нет `<link
+         * rel="icon">`), вставляем её сами. Тема, которая задала иконку
+         * сама, остаётся главной — ничего не перебиваем.
+         */
+        $html = $this->injectSiteIcon($html, $data['site_icon']);
 
         // Хук: готовый HTML перед отдачей браузеру. Плагинам (виджеты, счётчики)
         // нужен именно он: править шаблоны каждой темы они не могут.

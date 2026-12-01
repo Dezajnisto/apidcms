@@ -5,10 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}{{ site_title }}{% endblock %}</title>
     <meta name="description" content="{% block description %}{% endblock %}">
-    {% set favicon_path = get_setting('site_favicon') %}
-    {% if favicon_path %}
-    <link rel="icon" href="{{ asset(favicon_path) }}" type="image/x-icon">
-    <link rel="shortcut icon" href="{{ asset(favicon_path) }}" type="image/x-icon">
+    {#
+      Иконка вкладки. `site_icon` готовит ядро (`FrontController::siteIcon`):
+      либо файл из настройки `site_favicon` с правильным типом (svg/png/ico),
+      либо иконка-буква, если файла нет — иначе вкладка выглядит белым листом.
+      Прежняя версия всегда отдавала `type="image/x-icon"`, из-за чего SVG не
+      показывался в части браузеров.
+    #}
+    {% if site_icon is defined and site_icon.href %}
+    <link rel="icon"{% if site_icon.type %} type="{{ site_icon.type }}"{% endif %} href="{{ site_icon.href }}">
+    {% if site_icon.generated %}<link rel="apple-touch-icon" href="{{ site_icon.href }}">{% endif %}
+    {% if site_icon.theme %}<meta name="theme-color" content="{{ site_icon.theme }}">{% endif %}
     {% endif %}
     <!-- Custom CSS -->
     <link rel="stylesheet" href="/storage/css/custom.css?v={{ css_version }}">

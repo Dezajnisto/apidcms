@@ -153,7 +153,26 @@
                             <img src="{{ sv }}" alt="favicon preview" class="w-6 h-6 border" onerror="this.style.display='none'">
                             <span class="text-xs text-gray-400">{{ sv }}</span>
                         </div>
+                        {% else %}
+                        {# Файла нет — ядро отдаёт иконку-букву. Говорим об этом
+                           прямо: иначе непонятно, откуда во вкладке буква. #}
+                        <p class="text-xs text-gray-400 mt-1">
+                            Файл не задан: во вкладке показывается иконка с первой буквой названия сайта.
+                            Чтобы поставить свой, укажите путь или полный URL (svg, png или ico).
+                        </p>
                         {% endif %}
+                        {% set iconColor = '' %}
+                        {% for s in system_settings %}
+                            {% if s.key == 'site_icon_color' %}{% set iconColor = s.value %}{% endif %}
+                        {% endfor %}
+                        <div class="mt-2 flex items-center space-x-2">
+                            <label class="text-xs text-gray-500">Фон иконки-буквы</label>
+                            <input type="text" name="settings[site_icon_color]" value="{{ iconColor }}"
+                                   placeholder="#1c1917"
+                                   class="w-28 px-2 py-1 border border-gray-300 rounded text-xs font-mono">
+                            <input type="hidden" name="types[site_icon_color]" value="string">
+                            <span class="text-xs text-gray-400">#RRGGBB</span>
+                        </div>
                     </div>
                 </div>
                 <hr class="border-gray-200">

@@ -270,6 +270,9 @@ $settings = [
     ['site_language', 'ru', 'string'],
     ['site_languages', null, 'string'],
     ['site_favicon', null, 'string'],
+    // Цвет фона сгенерированной иконки вкладки (когда файла нет). Пусто —
+    // тёмный нейтральный. Формат только #RRGGBB: значение уходит в SVG.
+    ['site_icon_color', null, 'string'],
     ['maintenance_mode', '0', 'string'],
     ['external_default_token', null, 'string'],
 

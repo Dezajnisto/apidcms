@@ -145,7 +145,8 @@ class SettingsController extends BaseController {
                 "system_settings" => $systemSettings,
                 "all_tables" => $selectableTables,
                 "blacklisted_tables" => $blacklistedTables,
-                "ai_context" => $aiContext
+                "ai_context" => $aiContext,
+                "stats_info" => $this->statsInfo(),
             ]);
         } catch (Exception $e) {
             $this->render("error/404", [
@@ -171,6 +172,90 @@ class SettingsController extends BaseController {
             return 0;
         }
         return $value > 0 ? $value : $default;
+    }
+
+    /**
+     * Compress the SQLite file and report how much space came back.
+     *
+     * DELETE only marks pages free; the file itself shrinks on VACUUM only.
+     * For large databases this can take minutes and needs free disk space
+     * roughly equal to the current file size, so both are checked up front.
+     */
+    public function vacuum() {
+        @set_time_limit(0);
+        try {
+            $file = $this->databaseFile();
+            if ($file === null || !is_file($file)) {
+                throw new Exception($this->lang->t('settings.vacuum_no_db'));
+            }
+
+            $before = (int) filesize($file);
+            $free = @disk_free_space(dirname($file));
+            if ($free !== false && $before > 0 && $free < $before * 1.2) {
+                throw new Exception($this->lang->t('settings.vacuum_no_space'));
+            }
+
+            $pdo = $this->db->getConnection();
+            try {
+                $pdo->exec('PRAGMA wal_checkpoint(TRUNCATE)');
+            } catch (\Throwable $e) {
+                // Busy writer: VACUUM still works, WAL is just not truncated.
+            }
+            $pdo->exec('VACUUM');
+
+            clearstatcache(true, $file);
+            $after = (int) filesize($file);
+
+            $this->redirect('/settings?vacuum=1&before=' . round($before / 1048576, 1) . '&after=' . round($after / 1048576, 1));
+        } catch (Exception $e) {
+            $this->redirect('/settings?error=' . urlencode($e->getMessage()));
+        } catch (\Throwable $e) {
+            $this->redirect('/settings?error=' . urlencode($e->getMessage()));
+        }
+    }
+
+    /**
+     * Absolute path to the site database (same resolution as Database).
+     */
+    private function databaseFile(): ?string {
+        $config = $this->app->getConfig();
+        $dbCfg = $config['database'] ?? [];
+        if (!empty($dbCfg['full_path'])) {
+            return (string) $dbCfg['full_path'];
+        }
+        if (!empty($dbCfg['path']) && !empty($dbCfg['file'])) {
+            return rtrim((string) $dbCfg['path'], '/') . '/' . $dbCfg['file'];
+        }
+        return null;
+    }
+
+    /**
+     * Database and visit_stats size for the maintenance block.
+     *
+     * @return array{db_mb:float, rows:int, days:int, first:?string, last:?string}
+     */
+    private function statsInfo(): array {
+        $info = ['db_mb' => 0.0, 'rows' => 0, 'days' => 0, 'first' => null, 'last' => null];
+        try {
+            $file = $this->databaseFile();
+            if ($file !== null && is_file($file)) {
+                $info['db_mb'] = round(filesize($file) / 1048576, 1);
+            }
+            $row = $this->db->query(
+                "SELECT COUNT(*) AS c, COUNT(DISTINCT visit_date) AS d,
+                        MIN(visit_date) AS f, MAX(visit_date) AS l
+                 FROM visit_stats"
+            )->fetch();
+            if ($row) {
+                $info['rows'] = (int) ($row['c'] ?? 0);
+                $info['days'] = (int) ($row['d'] ?? 0);
+                $info['first'] = $row['f'] ?: null;
+                $info['last'] = $row['l'] ?: null;
+            }
+        } catch (\Throwable $e) {
+            // visit_stats may not exist yet
+        }
+        return $info;
     }
 
     /**

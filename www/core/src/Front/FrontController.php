@@ -1665,10 +1665,13 @@ private function handleFormSubmission() {
                 \Core\VisitStats::collect($db, $pageUrl);
             });
 
-            // Автоочистка старых записей (~1% запросов)
-            if (mt_rand(1, 100) === 1) {
+            // Автоочистка старых записей: не чаще раза в сутки.
+            // Проверка дешёвая (одна строка в system_settings), поэтому
+            // запускаем её на 10% запросов — так она точно случится за день,
+            // а сам DELETE выполняется один раз.
+            if (mt_rand(1, 10) === 1) {
                 $retentionDays = (int)($this->getSetting('stats_retention_days') ?: 30);
-                \Core\VisitStats::cleanup($this->database, $retentionDays);
+                \Core\VisitStats::cleanupIfDue($this->database, $retentionDays);
             }
         } catch (\Throwable $e) {
             // Статистика не должна ломать сайт

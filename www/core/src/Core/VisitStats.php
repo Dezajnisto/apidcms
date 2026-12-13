@@ -1,14 +1,17 @@
 <?php
 /**
- * VisitStats — встроенная статистика посещений apidcms
+ * VisitStats — built-in visit statistics for apidcms.
  *
- * Агрегирует хиты: одна строка = страница × день.
- * Минимальный дисковый след: JSON-колонки для уников, рефереров, часов, устройств.
+ * Aggregates hits: one row = page path × day. Only real page views are stored:
+ * crawlers, non-GET requests and service endpoints are skipped, and the query
+ * string is dropped from the URL. Without those three rules a crawler walking
+ * filter combinations (?categories=…, ?q=…) creates one row per URL and the
+ * table grows without bound.
  *
- * Использование:
- *   VisitStats::collect($db, $pageUrl);  // на каждый хит
- *   VisitStats::cleanup($db, $days);      // удалить старые записи
- *   VisitStats::getTop($db, $days, 20);   // топ страниц
+ * Usage:
+ *   VisitStats::collect($db, $pageUrl);      // on every hit
+ *   VisitStats::cleanupIfDue($db, $days);   // delete old rows once a day
+ *   VisitStats::getTop($db, $days, 20);     // top pages
  *   VisitStats::getDaily($db, $days);     // график по дням
  */
 
@@ -22,10 +25,32 @@ class VisitStats
     public static function collect(Database $db, string $pageUrl): void
     {
         try {
+            // A visit is a page view. POST/HEAD/PUT are form submits, API calls
+            // and health checks — they used to inflate both rows and hits.
+            $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+            if ($method !== 'GET') {
+                return;
+            }
+
+            // Crawlers are the main source of unbounded growth: they walk every
+            // filter combination and never come back. There is no reason to
+            // count them as visitors of the site.
+            $ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
+            if (self::isBot($ua)) {
+                return;
+            }
+
+            // Only the path is stored, without query string and fragment.
+            // A null result means the request is not a page view (API, asset,
+            // admin, form handler).
+            $pageUrl = self::normalizePath($pageUrl);
+            if ($pageUrl === null) {
+                return;
+            }
+
             $today = date('Y-m-d');
             $hour = date('H');
             $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-            $ua = $_SERVER['HTTP_USER_AGENT'] ?? '';
             $ref = $_SERVER['HTTP_REFERER'] ?? '';
             $status = http_response_code() ?: 200;
 
@@ -115,6 +140,39 @@ class VisitStats
             }
         } catch (\Throwable $e) {
             error_log("VisitStats: error collecting hit: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Delete rows older than N days, at most once per calendar day.
+     *
+     * The date of the last run is kept in system_settings, so the cleanup is
+     * predictable instead of "random 1% of requests".
+     */
+    public static function cleanupIfDue(Database $db, int $days): void
+    {
+        try {
+            $today = date('Y-m-d');
+            $row = $db->query(
+                "SELECT setting_value FROM system_settings WHERE setting_key = 'stats_last_cleanup'"
+            )->fetch();
+            if ($row && (string) $row['setting_value'] === $today) {
+                return;
+            }
+
+            $deleted = self::cleanup($db, $days);
+            $db->query(
+                "INSERT INTO system_settings (setting_key, setting_value, setting_type)
+                 VALUES ('stats_last_cleanup', ?, 'string')
+                 ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value,
+                 updated_at = CURRENT_TIMESTAMP",
+                [$today]
+            );
+            if ($deleted > 0) {
+                error_log("VisitStats: cleanup removed {$deleted} rows older than {$days} days");
+            }
+        } catch (\Throwable $e) {
+            error_log("VisitStats: cleanup error: " . $e->getMessage());
         }
     }
 
@@ -263,6 +321,84 @@ class VisitStats
     }
 
     // ======== Приватные методы ========
+
+    /**
+     * Crawler detection by user agent.
+     *
+     * Empty UA is a crawler too: curl, wget and raw sockets send none. The list
+     * covers search engines, SEO tools, AI crawlers, HTTP clients and headless
+     * browsers — everything that hits pages but is not a visitor.
+     */
+    private static function isBot(string $ua): bool
+    {
+        $ua = strtolower(trim($ua));
+        if ($ua === '') {
+            return true;
+        }
+
+        static $needles = [
+            'bot', 'crawler', 'spider', 'slurp', 'archiver', 'scraper', 'fetcher',
+            'curl', 'wget', 'python', 'java/', 'okhttp', 'go-http-client', 'httpclient',
+            'headless', 'phantomjs', 'puppeteer', 'playwright',
+            'facebookexternalhit', 'preview', 'monitor', 'uptime', 'pingdom',
+            'ahrefs', 'semrush', 'mj12', 'dotbot', 'petal', 'bytespider',
+            'yandex', 'baidu', 'sogou', 'seznam', 'exabot', 'qwantify',
+            'wordpress', 'xmlrpc',
+        ];
+
+        foreach ($needles as $needle) {
+            if (strpos($ua, $needle) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Reduce a request URI to a stored page path.
+     *
+     * Returns null for requests that are not page views. The query string is
+     * dropped on purpose: filters and return_url values turn every page into
+     * an endless set of "unique" URLs, and API tokens must not land in the DB.
+     */
+    private static function normalizePath(string $url): ?string
+    {
+        $path = parse_url($url, PHP_URL_PATH);
+        if (!is_string($path) || $path === '') {
+            $path = '/';
+        }
+
+        // Crawlers used to send broken percent-encoded queries; the path part
+        // may still be invalid UTF-8 and SQLite refuses to store it.
+        if (!mb_check_encoding($path, 'UTF-8')) {
+            return null;
+        }
+
+        if ($path[0] !== '/') {
+            $path = '/' . $path;
+        }
+        if (strlen($path) > 512) {
+            $path = substr($path, 0, 512);
+        }
+
+        if ($path === '/index.php') {
+            $path = '/';
+        }
+
+        static $skip = [
+            '/api/', '/admin', '/form-handler', '/chat/api/', '/chat/widget',
+            '/community/css', '/opcache_reset', '/cron', '/favicon.ico',
+            '/robots.txt', '/sitemap.xml',
+        ];
+        foreach ($skip as $prefix) {
+            if (strpos($path, $prefix) === 0) {
+                return null;
+            }
+        }
+
+        return $path;
+    }
 
     private static function detectDevice(string $ua): string
     {

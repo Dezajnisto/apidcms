@@ -171,6 +171,7 @@ class App {
         $this->addRoute('/settings/save', 'SettingsController', 'saveSetting');
         $this->addRoute('/settings/save-site', 'SettingsController', 'saveSiteSetting');
         $this->addRoute('/settings/save-multiple', 'SettingsController', 'saveSettings');
+        $this->addRoute('/settings/vacuum', 'SettingsController', 'vacuum');
         $this->addRoute('/settings/delete', 'SettingsController', 'deleteSetting');
 
         // Хук: маршруты плагинов. Плагин получает App и вызывает addRoute()

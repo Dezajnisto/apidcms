@@ -71,12 +71,23 @@ class FormRenderer {
             $csrfToken = $this->generateCsrfToken();
         }
 
+        // Consent is a standalone document (152-FZ, art. 9 as amended by 156-FZ).
+        // The URL and revision are configurable per site/form without touching core.
+        $consentUrl = isset($options['consent_url']) && $options['consent_url'] !== ''
+            ? (string) $options['consent_url']
+            : '/consent';
+        $consentVersion = isset($options['consent_version']) && $options['consent_version'] !== ''
+            ? (string) $options['consent_version']
+            : '2026-12-14';
+
         // Собираем данные для шаблона
         $data = [
             'form_name'      => $formName,
             'form_hash'      => $options['form_hash'] ?? '',
             'fields'         => $form['fields'],
             'show_consent'   => $showConsent,
+            'consent_url'    => $consentUrl,
+            'consent_version'=> $consentVersion,
             'enable_csrf'    => $enableCsrf,
             'csrf_token'     => $csrfToken,
             'action'         => $options['action'] ?? '/form-handler',
@@ -175,7 +186,13 @@ class FormRenderer {
 
             // Логируем согласие на ПД
             if (!empty($_POST['pd_consent'])) {
-                $this->logPdConsent($form['source_table'], $newId);
+                $version = isset($_POST['consent_version'])
+                    ? preg_replace('/[^a-zA-Z0-9._-]/', '', (string) $_POST['consent_version'])
+                    : '';
+                if ($version === '' || $version === null) {
+                    $version = 'unknown';
+                }
+                $this->logPdConsent($form['source_table'], $newId, $formName, $version);
             }
 
             // Отправляем уведомления
@@ -231,7 +248,7 @@ class FormRenderer {
      * не попадает). Раньше писалось в core/src/Admin/storage/logs — файл
      * оставался только на одном сайте и терялся при следующей раскатке.
      */
-    private function logPdConsent(string $tableName, int $recordId): void {
+    private function logPdConsent(string $tableName, int $recordId, string $formName = '', string $consentVersion = 'unknown'): void {
         $base = defined('STORAGE_PATH')
             ? STORAGE_PATH
             : (defined('PROJECT_ROOT') ? PROJECT_ROOT . '/storage' : dirname(__DIR__, 4) . '/storage');
@@ -241,7 +258,8 @@ class FormRenderer {
         }
         $logFile = $logDir . '/pd_consent.log';
         $line = date('Y-m-d H:i:s') . ' | ' . ($_SERVER['REMOTE_ADDR'] ?? '-') . ' | '
-              . $tableName . ' | id=' . $recordId . ' | '
+              . $tableName . ' | id=' . $recordId . ' | form=' . $formName
+              . ' | consent_version=' . $consentVersion . ' | '
               . substr(($_SERVER['HTTP_USER_AGENT'] ?? '-'), 0, 100) . PHP_EOL;
         @file_put_contents($logFile, $line, FILE_APPEND | LOCK_EX);
     }

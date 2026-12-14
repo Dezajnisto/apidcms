@@ -1,12 +1,17 @@
-{# form/fields/consent.html.twig — согласие на обработку ПД #}
+{# form/fields/consent.html.twig - consent to personal data processing.
+   Consent is given as a separate action and refers to a standalone consent
+   document (152-FZ, art. 9 as amended by 156-FZ). It must not be merged with
+   the offer, user agreement or privacy policy. #}
 <div class="form-field consent-field bg-gray-50 p-4 rounded-lg border border-gray-200">
     <label class="flex items-start space-x-3 cursor-pointer">
         <input type="checkbox" name="pd_consent" value="1" required
                class="mt-1 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
         <span class="text-sm text-gray-700 leading-relaxed">
-            Я даю согласие на обработку моих персональных данных в соответствии с
-            <a href="/confidential" target="_blank" class="text-blue-600 hover:text-blue-800 underline">Политикой конфиденциальности</a>
+            Я даю согласие на обработку моих персональных данных на условиях
+            <a href="{{ consent_url|default('/consent') }}" target="_blank" rel="noopener" class="text-blue-600 hover:text-blue-800 underline">Согласия на обработку персональных данных</a>
+            (редакция {{ consent_version|default('2026-12-14') }})
             <span class="text-red-500">*</span>
         </span>
     </label>
+    <input type="hidden" name="consent_version" value="{{ consent_version|default('2026-12-14') }}">
 </div>

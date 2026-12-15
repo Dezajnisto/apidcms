@@ -98,6 +98,18 @@ class FrontController {
         $this->twig->addFunction(new TwigFunction('get_all', [$this, 'getAll']));
         $this->twig->addFunction(new TwigFunction('get_pivot', [$this, 'getPivot']));
 
+        // Media presets: {{ img(src, {sizes: '...', alt: '...'}) }} renders a
+        // <picture> with WebP derivatives (originals stay as fallback); without
+        // presets enabled it degrades to a plain <img> with loading/decoding
+        // and width/height attributes. img_url() returns one preset URL.
+        $media = new \Core\Media($this->config);
+        $this->twig->addFunction(new TwigFunction('img', function (string $src, array $opts = []) use ($media) {
+            return $media->imgTag($src, $opts);
+        }, ['is_safe' => ['html']]));
+        $this->twig->addFunction(new TwigFunction('img_url', function (string $src, string $preset = '') use ($media) {
+            return $media->url($src, $preset);
+        }));
+
         // Фильтр для Markdown → HTML
         $this->twig->addFilter(new TwigFilter('markdown_to_html', function($text) {
             $parsedown = new Parsedown();

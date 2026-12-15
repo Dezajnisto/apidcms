@@ -17,10 +17,17 @@ class FileManagerController extends BaseController {
         'documents' => ['pdf', 'doc', 'docx', 'txt', 'xls', 'xlsx', 'zip']
     ];
     private $maxFileSize = 5 * 1024 * 1024;
-    
+
+    /** @var \Core\Media */
+    private $media;
+
     public function __construct($app) {
         parent::__construct($app);
         $this->uploadsPath = ROOT_PATH . '/storage/uploads/';
+        // Media presets are a site setting: they live in config/front.php
+        // (`images`), so the admin reads the same merged front config.
+        $mediaConfig = function_exists('load_config') ? load_config('front') : $app->getConfig();
+        $this->media = new \Core\Media($mediaConfig);
         $this->createUploadsStructure();
     }
     
@@ -69,7 +76,9 @@ class FileManagerController extends BaseController {
                 'pagination' => $result['pagination'],
                 'breadcrumbs' => $this->getBreadcrumbs($currentPath),
                 'storageUrl' => '/storage/uploads/',
-                'cols' => $cols
+                'cols' => $cols,
+                'mediaEnabled' => $this->media->isEnabled(),
+                'mediaPresets' => array_keys($this->media->presets()),
             ]);
             
         } catch (Exception $e) {
@@ -129,7 +138,9 @@ class FileManagerController extends BaseController {
         
         foreach ($files as $file) {
             if ($file === '.' || $file === '..') continue;
-            
+            // The derived-image folder is a service cache, never shown in the UI.
+            if ($currentPath === '' && $file === $this->media->derivedDir()) continue;
+
             $filePath = $fullPath . '/' . $file;
             $relativePath = ltrim($currentPath . '/' . $file, '/');
             $modTime = filemtime($filePath);
@@ -218,6 +229,7 @@ class FileManagerController extends BaseController {
             $targetPath = $fullPath . '/' . $filename;
             if (!move_uploaded_file($uploadedFile['tmp_name'], $targetPath)) throw new Exception($this->lang->t('filemanager.save_error'));
             chmod($targetPath, 0644);
+            $this->mediaAfterUpload($currentPath, $filename);
             $this->jsonResponse(['success' => true, 'message' => $this->lang->t('filemanager.upload_success'), 'filename' => $filename]);
         } catch (\Throwable $e) {
             while (ob_get_level() > $startBufferLevel) ob_end_clean();
@@ -233,8 +245,14 @@ class FileManagerController extends BaseController {
             $type = $_POST['type'] ?? 'file';
             if (empty($path)) throw new Exception($this->lang->t('filemanager.path_required'));
             $fullPath = $this->getFullPath($path);
-            if ($type === 'folder') { $this->deleteFolder($fullPath); }
-            else { $this->deleteFile($fullPath); }
+            $rel = $this->uploadRel($path);
+            if ($type === 'folder') {
+                $this->deleteFolder($fullPath);
+                if ($rel !== '') { $this->media->removeDerivedDir($rel); }
+            } else {
+                $this->deleteFile($fullPath);
+                if ($rel !== '') { $this->media->removeDerived($rel); }
+            }
             $this->jsonResponse(['success' => true, 'message' => $this->lang->t('filemanager.delete_success', ['type' => $this->lang->t($type === 'folder' ? 'filemanager.item_folder' : 'filemanager.item_file')])]);
         } catch (\Throwable $e) {
             while (ob_get_level() > $startBufferLevel) ob_end_clean();
@@ -338,6 +356,14 @@ class FileManagerController extends BaseController {
             if (!file_exists($fullPath)) throw new Exception($this->lang->t('filemanager.rename_not_exists', ['type' => $this->lang->t($type === 'folder' ? 'filemanager.item_folder' : 'filemanager.item_file')]));
             if (file_exists($newFullPath)) throw new Exception($this->lang->t('filemanager.rename_exists'));
             if (!rename($fullPath, $newFullPath)) throw new Exception($this->lang->t('filemanager.rename_failed', ['type' => $this->lang->t($type === 'folder' ? 'filemanager.item_folder' : 'filemanager.item_file')]));
+            try {
+                $oldRel = $this->uploadRel($path);
+                $newRel = $this->uploadRel(($this->uploadDir($path) !== '' ? $this->uploadDir($path) . '/' : '') . $newName);
+                if ($oldRel !== '' && $newRel !== '') {
+                    if ($type === 'folder') { $this->media->renameDerivedDir($oldRel, $newRel); }
+                    else { $this->media->renameDerived($oldRel, $newRel); }
+                }
+            } catch (\Throwable $e) {}
             $this->jsonResponse(['success' => true, 'message' => $this->lang->t('filemanager.rename_success', ['type' => $this->lang->t($type === 'folder' ? 'filemanager.item_folder' : 'filemanager.item_file')])]);
         } catch (\Throwable $e) {
             while (ob_get_level() > $startBufferLevel) ob_end_clean();
@@ -435,6 +461,63 @@ class FileManagerController extends BaseController {
         return $name . '.' . $extension;
     }
     
+    /** Normalise a path from the file manager ("/a/b/") to a relative uploads path. */
+    private function uploadRel(string $path): string {
+        $path = str_replace(['\\', '%'], ['/', ''], $path);
+        $path = trim($path, '/');
+        if ($path === '') return '';
+        // refuse traversal and the derived folder
+        if (strpos($path, '..') !== false) return '';
+        if (strpos($path, $this->media->derivedDir() . '/') === 0 || $path === $this->media->derivedDir()) return '';
+        return $path;
+    }
+
+    private function uploadDir(string $path): string {
+        $dir = trim(str_replace('\\', '/', dirname($path)), '/');
+        return $dir === '.' ? '' : $dir;
+    }
+
+    /** Generate configured image presets right after an upload (best effort). */
+    private function mediaAfterUpload(string $dir, string $filename): void {
+        try {
+            $rel = trim(trim($dir, '/') . '/' . $filename, '/');
+            if ($rel !== '') {
+                $this->media->generateAll($rel);
+            }
+        } catch (\Throwable $e) {
+            // never fail an upload because of a derivative
+        }
+    }
+
+    /**
+     * POST /admin/filemanager/media-rebuild
+     * Rebuild every configured image preset for all files in storage/uploads.
+     * The originals are not touched; `force=1` re-encodes existing derivatives.
+     */
+    public function mediaRebuild() {
+        $startBufferLevel = ob_get_level();
+        try {
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') throw new Exception($this->lang->t('filemanager.method_not_allowed'));
+            if (!$this->media->isEnabled()) {
+                $this->jsonResponse(['success' => false, 'message' => $this->lang->t('filemanager.media_disabled')]);
+            }
+            $force = !empty($_POST['force']);
+            @set_time_limit(0);
+            $stats = $this->media->rebuildAll($force);
+            $this->jsonResponse([
+                'success' => true,
+                'message' => $this->lang->t('filemanager.media_rebuild_done', [
+                    'originals' => $stats['originals'],
+                    'generated' => $stats['generated'],
+                ]),
+                'stats' => $stats,
+            ]);
+        } catch (\Throwable $e) {
+            while (ob_get_level() > $startBufferLevel) ob_end_clean();
+            $this->jsonResponse(['success' => false, 'message' => $e->getMessage()]);
+        }
+    }
+
     private function jsonResponse($data) {
         while (ob_get_level() > 0) ob_end_clean();
         if (!headers_sent()) {
@@ -518,6 +601,7 @@ class FileManagerController extends BaseController {
                     continue;
                 }
                 chmod($targetPath, 0644);
+                $this->mediaAfterUpload($currentPath, $filename);
                 $results[] = ['name' => $uploadedFiles['name'][$i], 'saved_as' => $filename, 'success' => true, 'message' => $this->lang->t('filemanager.upload_success')];
             }
             $hasSuccess = false;
@@ -564,6 +648,7 @@ class FileManagerController extends BaseController {
                     continue;
                 }
                 chmod($targetPath, 0644);
+                $this->mediaAfterUpload($currentPath, $filename);
                 $results[] = ['name' => $uploadedFiles['name'][$i], 'saved_as' => $filename, 'success' => true, 'message' => $this->lang->t('filemanager.upload_success')];
             }
             $hasSuccess = false;
@@ -594,10 +679,13 @@ class FileManagerController extends BaseController {
                 try {
                     $fullPath = $this->getFullPath($path);
                     $type = isset($types[$i]) ? $types[$i] : 'file';
+                    $rel = $this->uploadRel($path);
                     if ($type === 'folder') {
                         $this->deleteFolder($fullPath);
+                        if ($rel !== '') { $this->media->removeDerivedDir($rel); }
                     } else {
                         $this->deleteFile($fullPath);
+                        if ($rel !== '') { $this->media->removeDerived($rel); }
                     }
                     $deleted++;
                 } catch (\Throwable $e) {

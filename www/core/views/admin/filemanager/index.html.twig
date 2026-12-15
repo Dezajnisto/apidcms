@@ -24,6 +24,14 @@
                 <i class="fas fa-folder-plus"></i>
                 <span>{{ lang('filemanager.create_folder') }}</span>
             </button>
+            {% if mediaEnabled %}
+            <button onclick="rebuildMediaPresets()" 
+                    class="inline-flex items-center space-x-2 px-4 py-2 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 transition"
+                    title="{{ lang('filemanager.media_rebuild_hint') }}: {{ mediaPresets|join(', ') }}">
+                <i class="fas fa-images"></i>
+                <span>{{ lang('filemanager.media_rebuild') }}</span>
+            </button>
+            {% endif %}
         </div>
     </div>
 
@@ -645,6 +653,19 @@ async function startUpload() {
         console.error('Upload error:', error);
         showNotification(__t('filemanager.error_upload') + ': ' + error.message, 'error');
         resetUploadForm();
+    }
+}
+
+// === Пересборка пресетов изображений ===
+async function rebuildMediaPresets() {
+    if (!confirm(__t('filemanager.media_rebuild_confirm'))) return;
+    showNotification(__t('filemanager.media_rebuild_progress'), 'info');
+    try {
+        const data = await apiRequest('/admin/filemanager/media-rebuild', { method: 'POST', body: '' });
+        showNotification(data.message, data.success ? 'success' : 'error');
+    } catch (error) {
+        console.error('Media rebuild error:', error);
+        showNotification(__t('filemanager.media_rebuild_error') + ': ' + error.message, 'error');
     }
 }
 

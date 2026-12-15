@@ -121,6 +121,7 @@ class App {
         $this->addRoute('/filemanager/create-folder', 'FileManagerController', 'createFolder');
         $this->addRoute('/filemanager/file-info', 'FileManagerController', 'getFileInfo');
         $this->addRoute('/filemanager/thumb', 'FileManagerController', 'thumbnail');
+        $this->addRoute('/filemanager/media-rebuild', 'FileManagerController', 'mediaRebuild');
         $this->addRoute('/filemanager/rename', 'FileManagerController', 'rename');
         $this->addRoute('/filemanager/popup', 'FileManagerController', 'popup');
         $this->addRoute('/filemanager/upload-popup', 'FileManagerController', 'uploadPopup');

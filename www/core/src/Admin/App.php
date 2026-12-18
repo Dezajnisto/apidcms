@@ -165,6 +165,7 @@ class App {
         $this->addRoute('/plugins/{name}/templates/{file}', 'PluginAdminController', 'editTemplate');
 
                 $this->addRoute('/stats', 'StatsController', 'index');
+        $this->addRoute('/stats/export', 'StatsController', 'export');
         $this->addRoute('/settings', 'SettingsController', 'index');
         $this->addRoute('/settings/api', 'SettingsController', 'api');
         $this->addRoute('/settings/api/create', 'SettingsController', 'createToken');

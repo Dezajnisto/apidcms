@@ -634,6 +634,12 @@ class FrontController {
             return;
         }
 
+        // Именованные события (цели) без cookie
+        if ($path === 'stats/event' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            $this->handleStatsEvent();
+            return;
+        }
+
         // Если путь пустой - главная страница
         if (empty($path) || $path === '/') {
             $this->showHomePage();
@@ -1547,12 +1553,47 @@ private function handleFormSubmission() {
     }
 
     /**
+     * Count a named event (goal): form sent, CTA clicked, file downloaded.
+     *
+     * The body is JSON sent through sendBeacon() as text/plain, so the request
+     * is "simple" and needs no preflight. Bots are ignored: an event fired by
+     * a crawler would make a goal look like a conversion.
+     */
+    private function handleStatsEvent(): void
+    {
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+
+        $name = '';
+        $page = '';
+
+        $raw = file_get_contents('php://input');
+        $json = json_decode((string)$raw, true);
+        if (is_array($json)) {
+            $name = (string)($json['name'] ?? '');
+            $page = (string)($json['path'] ?? '');
+        } elseif (!empty($_POST)) {
+            $name = (string)($_POST['name'] ?? '');
+            $page = (string)($_POST['path'] ?? '');
+        }
+
+        $ua = strtolower((string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
+        if ($ua === '' || strpos($ua, 'bot') !== false || strpos($ua, 'crawler') !== false) {
+            echo json_encode(['ok' => false]);
+            exit;
+        }
+
+        $ok = \Core\VisitEvent::record($this->database, $name, $page);
+
+        echo json_encode(['ok' => $ok]);
+        exit;
+    }
+
+    /**
      * Journal the cookie banner decision (152-FZ, art. 9 part 5: the operator
      * must be able to prove the consent was given, and localStorage in the
      * visitor's browser is not proof).
-     *
-     * Accepts a JSON body, which the banner sends as text/plain through
-     * sendBeacon() so that no preflight request is needed.
      */
     private function handleCookieConsent(): void
     {
@@ -1722,8 +1763,10 @@ private function handleFormSubmission() {
             $enabled = $this->getSetting('stats_enabled');
             if ($enabled !== '1') return;
 
-            // Создаём таблицу если нет
+            // Создаём таблицы если нет
             \Core\VisitStats::initTable($this->database);
+            \Core\VisitSession::initTable($this->database);
+            \Core\VisitEvent::initTable($this->database);
 
             // Сбор статистики на каждый запрос (через shutdown)
             $db = $this->database;
@@ -1739,6 +1782,8 @@ private function handleFormSubmission() {
             if (mt_rand(1, 10) === 1) {
                 $retentionDays = (int)($this->getSetting('stats_retention_days') ?: 30);
                 \Core\VisitStats::cleanupIfDue($this->database, $retentionDays);
+                \Core\VisitSession::cleanupIfDue($this->database, $retentionDays);
+                \Core\VisitEvent::cleanupIfDue($this->database, $retentionDays);
             }
         } catch (\Throwable $e) {
             // Статистика не должна ломать сайт
@@ -1759,7 +1804,7 @@ private function handleFormSubmission() {
         // 🔒 Чёрный список: таблицы, которые НИКОГДА не отдаются в AI
         // (внутренняя механика CMS: настройки, безопасность, метаданные, аудит)
         $blacklist = ['sqlite_sequence', 'system_settings', 'users', 'user_tokens',
-            'entity_relations', 'visit_stats', 'table_meta', 'field_meta', 'api_idempotency', 'api_tokens'];
+            'entity_relations', 'visit_stats', 'visit_session', 'visit_event', 'cookie_consent_log', 'table_meta', 'field_meta', 'api_idempotency', 'api_tokens'];
 
         // ✅ Белый список: таблицы, явно разрешённые админом
         // null/пусто → ничего не разрешено (безопасность по умолчанию)
@@ -1946,7 +1991,7 @@ private function handleFormSubmission() {
         if (!empty($query) && mb_strlen($query) >= 2) {
             $searchTerm = '%' . $query . '%';
             $allTables = $this->database->getTables();
-            $skipTables = ['sqlite_sequence', 'system_settings', 'navigation', 'visit_stats'];
+            $skipTables = ['sqlite_sequence', 'system_settings', 'navigation', 'visit_stats', 'visit_session', 'visit_event', 'cookie_consent_log'];
 
             // Collect searchable tables from active navigation
             $navItems = $this->database->query(

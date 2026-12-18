@@ -3,42 +3,369 @@
 
 {% block page_title %}📊 {{ title }}{% endblock %}
 
+{% macro delta(current, previous) %}
+    {%- if previous > 0 -%}
+        {%- set d = ((current - previous) / previous * 100)|round -%}
+        <span class="text-xs font-medium {{ d > 0 ? 'text-green-600' : (d < 0 ? 'text-red-500' : 'text-gray-400') }}">
+            {{ d > 0 ? '+' ~ d ~ '%' : d ~ '%' }}
+        </span>
+    {%- else -%}
+        <span class="text-xs text-gray-300">·</span>
+    {%- endif -%}
+{% endmacro %}
+
+{% macro duration(seconds) %}
+    {%- if seconds >= 60 -%}
+        {{ (seconds / 60)|round(0, 'floor') }} мин {{ seconds % 60 }} с
+    {%- elseif seconds > 0 -%}
+        {{ seconds }} с
+    {%- else -%}
+        -
+    {%- endif -%}
+{% endmacro %}
+
 {% block content %}
+{% import _self as fmt %}
 <div class="max-w-7xl mx-auto space-y-6">
-    <!-- Переключатель периода -->
-    <div class="flex items-center justify-between">
+    <!-- Период, реалтайм, выгрузка -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
         <h1 class="text-2xl font-bold text-gray-900">{{ lang('stats.title') }}</h1>
-        <div class="flex items-center space-x-2 bg-gray-100 p-1 rounded-lg">
-            {% for d in [1, 7, 14, 30] %}
-            <a href="?days={{ d }}" class="px-3 py-1.5 rounded-md text-sm font-medium transition {{ days == d ? 'bg-white shadow text-gray-900' : 'text-gray-600 hover:text-gray-800' }}">
-                {{ d }} дн.
+        <div class="flex items-center gap-3">
+            {% if realtime.visitors > 0 %}
+            <span class="flex items-center gap-1.5 text-sm text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-1.5">
+                <span class="w-2 h-2 rounded-full bg-green-500"></span>
+                {{ lang('stats.realtime_now') }}: <b>{{ realtime.visitors }}</b>
+            </span>
+            {% endif %}
+            <div class="flex items-center space-x-2 bg-gray-100 p-1 rounded-lg">
+                {% for d in [1, 7, 14, 30] %}
+                <a href="?days={{ d }}" class="px-3 py-1.5 rounded-md text-sm font-medium transition {{ days == d ? 'bg-white shadow text-gray-900' : 'text-gray-600 hover:text-gray-800' }}">
+                    {{ d }} дн.
+                </a>
+                {% endfor %}
+            </div>
+            <a href="/stats/export?days={{ days }}" class="text-sm font-medium text-blue-600 hover:text-blue-700 border border-blue-200 rounded-lg px-3 py-1.5">
+                {{ lang('stats.export_csv') }}
             </a>
-            {% endfor %}
         </div>
     </div>
 
-    <!-- Карточки KPI -->
+    <!-- KPI -->
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div class="bg-white rounded-lg shadow-sm border p-5">
             <p class="text-sm text-gray-500">{{ lang('stats.hits') }}</p>
-            <p class="text-2xl font-bold text-gray-900">{{ summary.total_hits|number_format(0, '.', ' ') }}</p>
+            <p class="text-2xl font-bold text-gray-900">{{ summary.total_hits|number_format(0, '.', ' ') }} {{ fmt.delta(summary.total_hits, previous.hits)|raw }}</p>
         </div>
         <div class="bg-white rounded-lg shadow-sm border p-5">
-            <p class="text-sm text-gray-500">{{ lang('stats.uniques') }}</p>
-            <p class="text-2xl font-bold text-gray-900">{{ summary.total_unique|number_format(0, '.', ' ') }}</p>
+            <p class="text-sm text-gray-500">{{ lang('stats.visits') }}</p>
+            <p class="text-2xl font-bold text-gray-900">{{ sessions.visits|number_format(0, '.', ' ') }} {{ fmt.delta(sessions.visits, previous.visits)|raw }}</p>
         </div>
         <div class="bg-white rounded-lg shadow-sm border p-5">
-            <p class="text-sm text-gray-500">{{ lang('stats.mobile') }}</p>
-            <p class="text-2xl font-bold text-gray-900">
-                {% set mt = summary.device_split.mobile|default(0) + summary.device_split.tablet|default(0) %}
-                {% set dt = summary.device_split.desktop|default(0) %}
-                {% set total = mt + dt %}
-                {{ total > 0 ? ((mt / total) * 100)|round ~ '%' : '—' }}
-            </p>
+            <p class="text-sm text-gray-500">{{ lang('stats.visitors') }}</p>
+            <p class="text-2xl font-bold text-gray-900">{{ sessions.visitors|number_format(0, '.', ' ') }} {{ fmt.delta(sessions.visitors, previous.visitors)|raw }}</p>
         </div>
         <div class="bg-white rounded-lg shadow-sm border p-5">
-            <p class="text-sm text-gray-500">{{ lang('stats.referrers') }}</p>
-            <p class="text-2xl font-bold text-gray-900">{{ summary.top_referrers|length }}</p>
+            <p class="text-sm text-gray-500">{{ lang('stats.bounce_rate') }}</p>
+            <p class="text-2xl font-bold text-gray-900">{{ sessions.visits > 0 ? sessions.bounce_rate ~ '%' : '-' }} {{ fmt.delta(sessions.bounce_rate, previous.bounce_rate)|raw }}</p>
+        </div>
+        <div class="bg-white rounded-lg shadow-sm border p-5">
+            <p class="text-sm text-gray-500">{{ lang('stats.avg_time') }}</p>
+            <p class="text-2xl font-bold text-gray-900">{{ fmt.duration(sessions.avg_duration)|raw }}</p>
+        </div>
+        <div class="bg-white rounded-lg shadow-sm border p-5">
+            <p class="text-sm text-gray-500">{{ lang('stats.pages_per_visit') }}</p>
+            <p class="text-2xl font-bold text-gray-900">{{ sessions.visits > 0 ? sessions.pages_per_visit : '-' }}</p>
+        </div>
+        <div class="bg-white rounded-lg shadow-sm border p-5">
+            <p class="text-sm text-gray-500">{{ lang('stats.events') }}</p>
+            <p class="text-2xl font-bold text-gray-900">{{ events_total|number_format(0, '.', ' ') }} {{ fmt.delta(events_total, previous.events)|raw }}</p>
+        </div>
+        <div class="bg-white rounded-lg shadow-sm border p-5">
+            <p class="text-sm text-gray-500">{{ lang('stats.errors_404') }}</p>
+            <p class="text-2xl font-bold {{ errors is empty ? 'text-gray-900' : 'text-red-600' }}">{{ errors_total|number_format(0, '.', ' ') }}</p>
+        </div>
+    </div>
+
+    <p class="text-xs text-gray-400">{{ lang('stats.compare_hint') }}: {{ previous.from }} - {{ previous.to }}</p>
+
+    <!-- График: хиты и визиты -->
+    <div class="bg-white rounded-lg shadow-sm border p-6">
+        <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-semibold text-gray-900">{{ lang('stats.visits_by_day') }}</h2>
+            <div class="flex items-center gap-4 text-xs text-gray-500">
+                <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-sm bg-blue-500"></span>{{ lang('stats.hits') }}</span>
+                <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-sm bg-indigo-300"></span>{{ lang('stats.visits') }}</span>
+            </div>
+        </div>
+        {% if daily is empty %}
+        <p class="text-gray-400 text-center py-8">{{ lang('stats.empty') }}</p>
+        {% else %}
+        {# Two series in one slot: the widths and colours are inline on purpose.
+           The admin CSS is a prebuilt Tailwind bundle, so any utility class that
+           was not in that build (w-1/2, gap-px, bg-indigo-300) renders as
+           nothing. Inline styles cannot fall out of the build. #}
+        <div class="flex items-end space-x-0.5 h-40">
+            {% for d in daily %}
+            {% set h = max_daily > 0 ? (d.hits / max_daily * 100)|round : 0 %}
+            {% set v = visits_by_day[d.visit_date]|default(0) %}
+            {% set vh = max_daily > 0 ? (v / max_daily * 100)|round : 0 %}
+            <div class="flex-1 flex items-end h-full group relative" title="{{ d.visit_date }}: {{ d.hits }} хит., {{ v }} визит.">
+                <div style="width:50%;height:{{ max(h, 1) }}%;background:#3b82f6;border-radius:2px 2px 0 0"></div>
+                <div style="width:50%;height:{{ v > 0 ? max(vh, 1) : 0 }}%;background:#c7d2fe;border-radius:2px 2px 0 0"></div>
+            </div>
+            {% endfor %}
+        </div>
+        <div class="flex justify-between text-xs text-gray-400 mt-2">
+            <span>{{ first_day }}</span>
+            <span>{{ last_day }}</span>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Пути по сайту и страницы входа/выхода -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="bg-white rounded-lg shadow-sm border p-6">
+            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.entry_pages') }}</h3>
+            {% if entry_pages is empty %}
+            <p class="text-gray-400 text-sm">{{ lang('stats.no_data') }}</p>
+            {% else %}
+            <div class="space-y-2">
+                {% for row in entry_pages %}
+                <div class="flex justify-between text-sm gap-2">
+                    <span class="text-gray-700 font-mono text-xs truncate" title="{{ row.page_url }}">{{ row.page_url }}</span>
+                    <span class="text-gray-500 shrink-0">{{ row.sessions }}</span>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="bg-white rounded-lg shadow-sm border p-6">
+            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.exit_pages') }}</h3>
+            {% if exit_pages is empty %}
+            <p class="text-gray-400 text-sm">{{ lang('stats.no_data') }}</p>
+            {% else %}
+            <div class="space-y-2">
+                {% for row in exit_pages %}
+                <div class="flex justify-between text-sm gap-2">
+                    <span class="text-gray-700 font-mono text-xs truncate" title="{{ row.page_url }}">{{ row.page_url }}</span>
+                    <span class="text-gray-500 shrink-0">{{ row.sessions }}</span>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="bg-white rounded-lg shadow-sm border p-6">
+            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.journeys') }}</h3>
+            {% if journeys is empty %}
+            <p class="text-gray-400 text-sm">{{ lang('stats.journeys_empty') }}</p>
+            {% else %}
+            <div class="space-y-2">
+                {% for row in journeys %}
+                <div class="flex justify-between text-sm gap-2">
+                    <span class="text-gray-700 font-mono text-xs truncate" title="{{ row.path|replace({'|': ' → '}) }}">{{ row.path|replace({'|': ' → '}) }}</span>
+                    <span class="text-gray-500 shrink-0">{{ row.sessions }}</span>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Топ страниц и 404 -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="bg-white rounded-lg shadow-sm border lg:col-span-2">
+            <div class="px-6 py-4 border-b">
+                <h2 class="text-lg font-semibold text-gray-900">{{ lang('stats.top_pages') }}</h2>
+            </div>
+            <div class="p-6">
+                {% if top is empty %}
+                <p class="text-gray-400 text-center py-8">{{ lang('stats.no_data') }}</p>
+                {% else %}
+                <table class="w-full text-sm">
+                    <thead>
+                        <tr class="text-left text-gray-500 border-b">
+                            <th class="pb-2 w-8">#</th>
+                            <th class="pb-2">{{ lang('stats.col_page') }}</th>
+                            <th class="pb-2 text-right">{{ lang('stats.col_hits') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in top %}
+                        <tr class="border-t hover:bg-gray-50">
+                            <td class="py-2 text-gray-400">{{ loop.index }}</td>
+                            <td class="py-2 font-mono text-xs text-blue-600">{{ row.page_url }}</td>
+                            <td class="py-2 text-right font-medium">{{ row.hit_count|number_format(0, '.', ' ') }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="bg-white rounded-lg shadow-sm border">
+            <div class="px-6 py-4 border-b">
+                <h2 class="text-lg font-semibold text-gray-900">{{ lang('stats.errors_404') }}</h2>
+            </div>
+            <div class="p-6">
+                {% if errors is empty %}
+                <p class="text-gray-400 text-sm">{{ lang('stats.errors_empty') }}</p>
+                {% else %}
+                <div class="space-y-2">
+                    {% for row in errors %}
+                    <div class="flex justify-between text-sm gap-2">
+                        <span class="text-gray-700 font-mono text-xs truncate" title="{{ row.page_url }}">{{ row.page_url }}</span>
+                        <span class="text-red-500 shrink-0">{{ row.hits }}</span>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- События -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-white rounded-lg shadow-sm border p-6">
+            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.events') }}</h3>
+            {% if events is empty %}
+            <p class="text-gray-400 text-sm">{{ lang('stats.events_empty') }}</p>
+            {% else %}
+            <table class="w-full text-sm">
+                <thead>
+                    <tr class="text-left text-gray-500 border-b">
+                        <th class="pb-2">{{ lang('stats.col_event') }}</th>
+                        <th class="pb-2 text-right">{{ lang('stats.col_hits') }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in events %}
+                    <tr class="border-t">
+                        <td class="py-2 font-mono text-xs text-gray-700">{{ row.event_name }}</td>
+                        <td class="py-2 text-right font-medium">{{ row.hits|number_format(0, '.', ' ') }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% endif %}
+        </div>
+
+        <div class="bg-white rounded-lg shadow-sm border p-6">
+            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.event_pages') }}</h3>
+            {% if event_pages is empty %}
+            <p class="text-gray-400 text-sm">{{ lang('stats.no_data') }}</p>
+            {% else %}
+            <div class="space-y-2">
+                {% for row in event_pages %}
+                <div class="flex justify-between text-sm gap-2">
+                    <span class="text-gray-700 font-mono text-xs truncate" title="{{ row.page_url }}">{{ row.page_url }}</span>
+                    <span class="text-gray-500 shrink-0">{{ row.hits }}</span>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Источники, кампании, устройства, браузеры -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="bg-white rounded-lg shadow-sm border p-6">
+            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.traffic_sources') }}</h3>
+            {% if sources is empty %}
+            <p class="text-gray-400 text-sm">{{ lang('stats.no_data') }}</p>
+            {% else %}
+            <div class="space-y-2">
+                {% set srcTotal = 0 %}
+                {% for row in sources %}{% set srcTotal = srcTotal + row.sessions %}{% endfor %}
+                {% for row in sources %}
+                <div>
+                    <div class="flex justify-between text-sm mb-1">
+                        <span class="text-gray-700 truncate">{{ row.source }}</span>
+                        <span class="text-gray-500">{{ row.sessions }}</span>
+                    </div>
+                    <div class="w-full bg-gray-100 rounded-full h-2">
+                        <div class="bg-green-500 h-2 rounded-full" style="width: {{ srcTotal > 0 ? (row.sessions / srcTotal * 100)|round : 0 }}%"></div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="bg-white rounded-lg shadow-sm border p-6">
+            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.campaigns') }}</h3>
+            {% if campaigns is empty %}
+            <p class="text-gray-400 text-sm">{{ lang('stats.campaigns_empty') }}</p>
+            {% else %}
+            <table class="w-full text-sm">
+                <thead>
+                    <tr class="text-left text-gray-500 border-b">
+                        <th class="pb-2">{{ lang('stats.col_campaign') }}</th>
+                        <th class="pb-2">{{ lang('stats.col_source') }}</th>
+                        <th class="pb-2 text-right">{{ lang('stats.visits') }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in campaigns %}
+                    <tr class="border-t">
+                        <td class="py-2 text-gray-700 truncate">{{ row.campaign }}</td>
+                        <td class="py-2 text-gray-500 text-xs">{{ row.source }}{% if row.medium %} / {{ row.medium }}{% endif %}</td>
+                        <td class="py-2 text-right font-medium">{{ row.sessions }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% endif %}
+        </div>
+
+        <div class="bg-white rounded-lg shadow-sm border p-6">
+            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.devices') }}</h3>
+            {% if summary.device_split is empty %}
+            <p class="text-gray-400 text-sm">{{ lang('stats.no_data') }}</p>
+            {% else %}
+            <div class="space-y-2">
+                {% set devTotal = 0 %}
+                {% for k,v in summary.device_split %}{% set devTotal = devTotal + v %}{% endfor %}
+                {% for name, count in summary.device_split %}
+                <div>
+                    <div class="flex justify-between text-sm mb-1">
+                        <span class="text-gray-700">
+                            {% if name == 'desktop' %}{{ lang('stats.device_desktop') }}{% elseif name == 'mobile' %}{{ lang('stats.device_mobile') }}{% elseif name == 'tablet' %}{{ lang('stats.device_tablet') }}{% elseif name == 'bot' %}{{ lang('stats.device_bot') }}{% else %}{{ name }}{% endif %}
+                        </span>
+                        <span class="text-gray-500">{{ devTotal > 0 ? ((count / devTotal) * 100)|round ~ '%' : '-' }}</span>
+                    </div>
+                    <div class="w-full bg-gray-100 rounded-full h-2">
+                        <div class="h-2 rounded-full {% if name == 'desktop' %}bg-blue-500{% elseif name == 'mobile' %}bg-green-500{% elseif name == 'tablet' %}bg-orange-400{% else %}bg-gray-400{% endif %}" style="width: {{ devTotal > 0 ? (count / devTotal * 100)|round : 0 }}%"></div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="bg-white rounded-lg shadow-sm border p-6">
+            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.browsers') }}</h3>
+            {% if summary.top_browsers is empty %}
+            <p class="text-gray-400 text-sm">{{ lang('stats.no_data') }}</p>
+            {% else %}
+            <div class="space-y-2">
+                {% set brTotal = 0 %}
+                {% for k,v in summary.top_browsers %}{% set brTotal = brTotal + v %}{% endfor %}
+                {% for name, count in summary.top_browsers|slice(0, 8) %}
+                <div>
+                    <div class="flex justify-between text-sm mb-1">
+                        <span class="text-gray-700">{{ name|capitalize }}</span>
+                        <span class="text-gray-500">{{ count }}</span>
+                    </div>
+                    <div class="w-full bg-gray-100 rounded-full h-2">
+                        <div class="bg-purple-500 h-2 rounded-full" style="width: {{ brTotal > 0 ? (count / brTotal * 100)|round : 0 }}%"></div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
         </div>
     </div>
 
@@ -63,7 +390,7 @@
             </div>
         </div>
         {% if consent_recent is not empty %}
-        <table class="w-full text-sm mt-5">
+        <table class="w-full text-sm mt-4">
             <thead>
                 <tr class="text-left text-gray-500 border-b">
                     <th class="pb-2">{{ lang('stats.consent_col_time') }}</th>
@@ -92,102 +419,8 @@
         {% endif %}
     </div>
 
-    <!-- График по дням -->
-    <div class="bg-white rounded-lg shadow-sm border p-6">
-        <h2 class="text-lg font-semibold text-gray-900 mb-4">{{ lang('stats.visits_by_day') }}</h2>
-        {% if daily is empty %}
-        <p class="text-gray-400 text-center py-8">{{ lang('stats.empty') }}</p>
-        {% else %}
-        <div class="flex items-end space-x-0.5 h-40">
-            {% for d in daily %}
-            {% set h = max_daily > 0 ? (d.hits / max_daily * 100)|round : 0 %}
-            <div class="flex-1 flex flex-col items-center justify-end h-full group relative" title="{{ d.visit_date }}: {{ d.hits }} хит.">
-                <span class="text-xs text-gray-400 mb-1 opacity-0 group-hover:opacity-100 transition">{{ d.hits }}</span>
-                <div class="w-full bg-blue-500 rounded-t hover:bg-blue-600 transition cursor-pointer" style="height: {{ max(h, 1) }}%"></div>
-                <span class="text-xs text-gray-400 mt-1 hidden md:block">{{ d.visit_date|slice(5, 5) }}</span>
-            </div>
-            {% endfor %}
-        </div>
-        {% endif %}
-    </div>
-
-    <!-- Сетка: источники, устройства, браузеры -->
+    <!-- Дни недели и часы пик -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <!-- Источники трафика -->
-        <div class="bg-white rounded-lg shadow-sm border p-6">
-            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.traffic_sources') }}</h3>
-            {% if summary.top_referrers is empty %}
-            <p class="text-gray-400 text-sm">{{ lang('stats.no_data') }}</p>
-            {% else %}
-            <div class="space-y-2">
-                {% set refTotal = 0 %}
-                {% for k,v in summary.top_referrers %}{% set refTotal = refTotal + v %}{% endfor %}
-                {% for name, count in summary.top_referrers|slice(0, 8) %}
-                <div>
-                    <div class="flex justify-between text-sm mb-1">
-                        <span class="text-gray-700">{{ name }}</span>
-                        <span class="text-gray-500">{{ count }}</span>
-                    </div>
-                    <div class="w-full bg-gray-100 rounded-full h-2">
-                        <div class="bg-green-500 h-2 rounded-full" style="width: {{ refTotal > 0 ? (count / refTotal * 100)|round : 0 }}%"></div>
-                    </div>
-                </div>
-                {% endfor %}
-            </div>
-            {% endif %}
-        </div>
-
-        <!-- Устройства -->
-        <div class="bg-white rounded-lg shadow-sm border p-6">
-            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.devices') }}</h3>
-            {% if summary.device_split is empty %}
-            <p class="text-gray-400 text-sm">{{ lang('stats.no_data') }}</p>
-            {% else %}
-            <div class="space-y-2">
-                {% set devTotal = 0 %}
-                {% for k,v in summary.device_split %}{% set devTotal = devTotal + v %}{% endfor %}
-                {% for name, count in summary.device_split %}
-                <div>
-                    <div class="flex justify-between text-sm mb-1">
-                        <span class="text-gray-700">
-                            {% if name == 'desktop' %}{{ lang('stats.device_desktop') }}{% elseif name == 'mobile' %}{{ lang('stats.device_mobile') }}{% elseif name == 'tablet' %}{{ lang('stats.device_tablet') }}{% elseif name == 'bot' %}{{ lang('stats.device_bot') }}{% else %}{{ name }}{% endif %}
-                        </span>
-                        <span class="text-gray-500">{{ devTotal > 0 ? ((count / devTotal) * 100)|round ~ '%' : '—' }}</span>
-                    </div>
-                    <div class="w-full bg-gray-100 rounded-full h-2">
-                        <div class="h-2 rounded-full {% if name == 'desktop' %}bg-blue-500{% elseif name == 'mobile' %}bg-green-500{% elseif name == 'tablet' %}bg-yellow-500{% else %}bg-gray-400{% endif %}" style="width: {{ devTotal > 0 ? (count / devTotal * 100)|round : 0 }}%"></div>
-                    </div>
-                </div>
-                {% endfor %}
-            </div>
-            {% endif %}
-        </div>
-
-        <!-- Браузеры -->
-        <div class="bg-white rounded-lg shadow-sm border p-6">
-            <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.browsers') }}</h3>
-            {% if summary.top_browsers is empty %}
-            <p class="text-gray-400 text-sm">{{ lang('stats.no_data') }}</p>
-            {% else %}
-            <div class="space-y-2">
-                {% set brTotal = 0 %}
-                {% for k,v in summary.top_browsers %}{% set brTotal = brTotal + v %}{% endfor %}
-                {% for name, count in summary.top_browsers|slice(0, 8) %}
-                <div>
-                    <div class="flex justify-between text-sm mb-1">
-                        <span class="text-gray-700">{{ name|capitalize }}</span>
-                        <span class="text-gray-500">{{ count }}</span>
-                    </div>
-                    <div class="w-full bg-gray-100 rounded-full h-2">
-                        <div class="bg-purple-500 h-2 rounded-full" style="width: {{ brTotal > 0 ? (count / brTotal * 100)|round : 0 }}%"></div>
-                    </div>
-                </div>
-                {% endfor %}
-            </div>
-            {% endif %}
-        </div>
-
-        <!-- Дни недели -->
         <div class="bg-white rounded-lg shadow-sm border p-6">
             <h3 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.weekdays') }}</h3>
             {% if summary.weekday_split is empty %}
@@ -201,64 +434,32 @@
                 {% set h = wdMax > 0 ? (v / wdMax * 100)|round : 0 %}
                 <div class="flex-1 flex flex-col items-center justify-end h-full group relative">
                     <span class="text-xs text-gray-400 mb-1 opacity-0 group-hover:opacity-100 transition">{{ v }}</span>
-                    <div class="w-full bg-indigo-400 rounded-t hover:bg-indigo-500 transition cursor-pointer" style="height: {{ max(h, 1) }}%"></div>
+                    <div class="w-full bg-indigo-400 rounded-t hover:bg-indigo-500 transition" style="height: {{ max(h, 1) }}%"></div>
                     <span class="text-xs text-gray-400 mt-1">{{ day_names[i] }}</span>
                 </div>
                 {% endfor %}
             </div>
             {% endif %}
         </div>
-    </div>
 
-    <!-- Топ страниц -->
-    <div class="bg-white rounded-lg shadow-sm border">
-        <div class="px-6 py-4 border-b">
-            <h2 class="text-lg font-semibold text-gray-900">{{ lang('stats.top_pages') }}</h2>
-        </div>
-        <div class="p-6">
-            {% if top is empty %}
-            <p class="text-gray-400 text-center py-8">{{ lang('stats.no_data') }}</p>
-            {% else %}
-            <table class="w-full text-sm">
-                <thead>
-                    <tr class="text-left text-gray-500 border-b">
-                        <th class="pb-2 w-8">#</th>
-                        <th class="pb-2">{{ lang('stats.col_page') }}</th>
-                        <th class="pb-2 text-right">{{ lang('stats.col_hits') }}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for row in top %}
-                    <tr class="border-t hover:bg-gray-50">
-                        <td class="py-2 text-gray-400">{{ loop.index }}</td>
-                        <td class="py-2 font-mono text-xs text-blue-600">{{ row.page_url }}</td>
-                        <td class="py-2 text-right font-medium">{{ row.hit_count|number_format(0, '.', ' ') }}</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-            {% endif %}
-        </div>
-    </div>
-
-    <!-- Часы пик -->
-    {% if summary.peak_hours is not empty %}
-    <div class="bg-white rounded-lg shadow-sm border p-6">
-        <h2 class="text-lg font-semibold text-gray-900 mb-4">{{ lang('stats.peak_hours') }}</h2>
-        <div class="flex items-end space-x-0.5 h-24">
-            {% set hrMax = 0 %}
-            {% for h, v in summary.peak_hours %}{% if v > hrMax %}{% set hrMax = v %}{% endif %}{% endfor %}
-            {% for h in 0..23 %}
-            {% set v = summary.peak_hours[h]|default(0) %}
-            {% set pct = hrMax > 0 ? (v / hrMax * 100)|round : 0 %}
-            <div class="flex-1 flex flex-col items-center justify-end h-full group relative" title="{{ h }}:00 — {{ v }} хит.">
-                <span class="text-xs text-gray-400 mb-1 opacity-0 group-hover:opacity-100 transition">{{ v }}</span>
-                <div class="w-full bg-orange-400 rounded-t hover:bg-orange-500 transition cursor-pointer" style="height: {{ max(pct, 1) }}%"></div>
-                <span class="text-xs text-gray-400 mt-1">{{ h }}</span>
+        {% if summary.peak_hours is not empty %}
+        <div class="bg-white rounded-lg shadow-sm border p-6">
+            <h2 class="text-sm font-semibold text-gray-700 mb-3">{{ lang('stats.peak_hours') }}</h2>
+            <div class="flex items-end space-x-0.5 h-24">
+                {% set hrMax = 0 %}
+                {% for h, v in summary.peak_hours %}{% if v > hrMax %}{% set hrMax = v %}{% endif %}{% endfor %}
+                {% for h in 0..23 %}
+                {% set v = summary.peak_hours[h]|default(0) %}
+                {% set pct = hrMax > 0 ? (v / hrMax * 100)|round : 0 %}
+                <div class="flex-1 flex flex-col items-center justify-end h-full group relative" title="{{ h }}:00 - {{ v }} хит.">
+                    <span class="text-xs text-gray-400 mb-1 opacity-0 group-hover:opacity-100 transition">{{ v }}</span>
+                    <div class="w-full bg-orange-400 rounded-t hover:bg-orange-500 transition" style="height: {{ max(pct, 1) }}%"></div>
+                    <span class="text-xs text-gray-400 mt-1">{{ h }}</span>
+                </div>
+                {% endfor %}
             </div>
-            {% endfor %}
         </div>
+        {% endif %}
     </div>
-    {% endif %}
 </div>
 {% endblock %}

@@ -72,6 +72,7 @@ class Router {
         match ($resource) {
             'system'     => $this->systemInfo(),
             'schema'     => $this->schema(),
+            'stats'      => $this->stats(),
             'navigation' => $this->navigation(),
             'relations'  => $this->relations(),
             'docs'       => $this->docs(),
@@ -128,6 +129,7 @@ class Router {
         return [
             ['name' => 'system.info',     'methods' => ['GET'], 'path' => '/api/v1/system/info',   'status' => 'ready'],
             ['name' => 'schema',          'methods' => ['GET'], 'path' => '/api/v1/schema',        'status' => 'ready'],
+            ['name' => 'stats',           'methods' => ['GET'], 'path' => '/api/v1/stats?days=7',  'status' => 'ready'],
             ['name' => 'navigation',      'methods' => ['GET'], 'path' => '/api/v1/navigation',    'status' => 'ready'],
             ['name' => 'relations',       'methods' => ['GET'], 'path' => '/api/v1/relations',     'status' => 'ready'],
             ['name' => 'relations.write', 'methods' => ['GET', 'POST', 'DELETE'], 'path' => '/api/v1/relations[/{table}/{id}]', 'status' => 'ready'],
@@ -395,6 +397,39 @@ class Router {
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit;
+    }
+
+    /**
+     * GET /api/v1/stats?days=7 - traffic summary, the same numbers as
+     * /admin/stats: page views, visits, visitors, bounce rate, sources,
+     * events and 404s. Collected without cookies.
+     */
+    private function stats(): void
+    {
+        $days = (int)($_GET['days'] ?? 7);
+        $days = max(1, min(90, $days));
+
+        $visits = \Core\VisitSession::getSummary($this->db, $days);
+        $summary = \Core\VisitStats::getSummary($this->db, $days);
+
+        $this->ok([
+            'period_days'     => $days,
+            'page_views'      => (int)$summary['total_hits'],
+            'visits'          => $visits['visits'],
+            'visitors'        => $visits['visitors'],
+            'bounce_rate'     => $visits['bounce_rate'],
+            'avg_time_sec'    => $visits['avg_duration'],
+            'pages_per_visit' => $visits['pages_per_visit'],
+            'realtime'        => \Core\VisitSession::getRealtime($this->db, 30),
+            'top_pages'       => \Core\VisitStats::getTop($this->db, $days, 20),
+            'entry_pages'     => \Core\VisitSession::getPages($this->db, 'entry', $days, 10),
+            'exit_pages'      => \Core\VisitSession::getPages($this->db, 'exit', $days, 10),
+            'sources'         => \Core\VisitSession::getSources($this->db, $days, 10),
+            'campaigns'       => \Core\VisitSession::getCampaigns($this->db, $days, 10),
+            'events'          => \Core\VisitEvent::getTop($this->db, $days, 20),
+            'errors_404'      => \Core\VisitStats::getErrors($this->db, $days, 20),
+            'by_day'          => \Core\VisitStats::getDaily($this->db, $days),
+        ]);
     }
 
     private function err(int $http, string $code, string $msg): void {

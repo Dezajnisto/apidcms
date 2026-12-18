@@ -34,7 +34,7 @@ class HomeController extends BaseController {
         $tables = $this->db->getTables();
 
         // System tables (created by init_system_tables.php + VisitStats)
-        $systemTableNames = ['pages', 'forms', 'navigation', 'system_settings', 'entity_relations', 'visit_stats', 'api_tokens', 'plugin_settings'];
+        $systemTableNames = ['pages', 'forms', 'navigation', 'system_settings', 'entity_relations', 'visit_stats', 'visit_session', 'visit_event', 'cookie_consent_log', 'api_tokens', 'plugin_settings'];
 
         // Plugin tables (declared in plugin.json)
         $pm = \Core\PluginManager::getInstance();

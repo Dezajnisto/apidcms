@@ -48,6 +48,11 @@ class VisitStats
                 return;
             }
 
+            // Visits are rebuilt from page views, so a visit row is written in
+            // the same place: the raw URI still carries the UTM tags that the
+            // normalised path has already lost.
+            self::touchSession($db, $pageUrl);
+
             $today = date('Y-m-d');
             $hour = date('H');
             $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
@@ -293,6 +298,103 @@ class VisitStats
         } catch (\Throwable $e) {
             error_log("VisitStats::getSummary: " . $e->getMessage());
             return ['total_hits' => 0, 'total_unique' => 0, 'top_referrers' => [], 'peak_hours' => [], 'device_split' => [], 'top_browsers' => [], 'weekday_split' => [], 'status_codes' => []];
+        }
+    }
+
+    /**
+     * Hits for an explicit date range (used for period-over-period deltas).
+     */
+    public static function getHitsRange(Database $db, string $from, string $to): int
+    {
+        try {
+            return (int)$db->query(
+                "SELECT COALESCE(SUM(hit_count), 0) AS c FROM visit_stats
+                 WHERE visit_date >= ? AND visit_date <= ?",
+                [$from, $to]
+            )->fetch()['c'];
+        } catch (\Throwable $e) {
+            error_log('VisitStats::getHitsRange: ' . $e->getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * Broken URLs: page paths that answered 404, worst first.
+     *
+     * Status codes were already stored per page per day, so this report costs
+     * one pass over the JSON column and no schema change. It is also the one
+     * report Metrika and Umami do not give at all: a 404 that only search
+     * engines see is a page nobody visits but everybody crawls.
+     *
+     * @return array<int, array{page_url:string, hits:int}>
+     */
+    public static function getErrors(Database $db, int $days = 30, int $limit = 20): array
+    {
+        try {
+            $since = date('Y-m-d', strtotime('-' . max(1, $days) . ' days'));
+            $rows = $db->query(
+                "SELECT page_url, status_codes FROM visit_stats WHERE visit_date >= ? AND status_codes LIKE '%404%'",
+                [$since]
+            )->fetchAll();
+
+            $errors = [];
+            foreach ($rows as $row) {
+                $codes = json_decode($row['status_codes'], true) ?: [];
+                $count = (int)($codes['404'] ?? 0);
+                if ($count > 0) {
+                    $url = (string)$row['page_url'];
+                    $errors[$url] = ($errors[$url] ?? 0) + $count;
+                }
+            }
+
+            arsort($errors);
+            $out = [];
+            foreach (array_slice($errors, 0, $limit, true) as $url => $hits) {
+                $out[] = ['page_url' => $url, 'hits' => $hits];
+            }
+
+            return $out;
+        } catch (\Throwable $e) {
+            error_log('VisitStats::getErrors: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /**
+     * Total number of 404 answers in an explicit date range.
+     */
+    public static function getErrorsTotal(Database $db, string $from, string $to): int
+    {
+        try {
+            $rows = $db->query(
+                "SELECT status_codes FROM visit_stats WHERE visit_date >= ? AND visit_date <= ? AND status_codes LIKE '%404%'",
+                [$from, $to]
+            )->fetchAll();
+
+            $total = 0;
+            foreach ($rows as $row) {
+                $codes = json_decode($row['status_codes'], true) ?: [];
+                $total += (int)($codes['404'] ?? 0);
+            }
+
+            return $total;
+        } catch (\Throwable $e) {
+            error_log('VisitStats::getErrorsTotal: ' . $e->getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * Visits are collected next to page views but live in their own table.
+     * Failures here must never break the page: stats are not worth a 500.
+     */
+    private static function touchSession(Database $db, string $path): void
+    {
+        try {
+            $rawUri = (string)($_SERVER['REQUEST_URI'] ?? '');
+            VisitSession::touch($db, $path, $rawUri);
+        } catch (\Throwable $e) {
+            error_log('VisitStats::touchSession: ' . $e->getMessage());
         }
     }
 

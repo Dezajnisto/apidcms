@@ -80,6 +80,16 @@ class AgentTools {
                 ],
             ],
             [
+                'name'        => 'stats.get',
+                'description' => 'Site traffic for the last N days: page views, visits, visitors, bounce rate, average visit time, pages per visit, top pages, entry and exit pages, paths through the site, traffic sources, UTM campaigns, named events and 404 errors. No cookies are involved. Use it to answer questions like "how many visitors yesterday", "what changed this week", "which pages 404".',
+                'inputSchema' => [
+                    'type'       => 'object',
+                    'properties' => [
+                        'days' => ['type' => 'integer', 'description' => 'Period in days, 1..90, default 7.'],
+                    ],
+                ],
+            ],
+            [
                 'name'        => 'records.list',
                 'description' => 'Read rows of one table with pagination, sorting and substring search across text columns.',
                 'inputSchema' => [
@@ -276,6 +286,8 @@ class AgentTools {
         }
         try {
             switch ($name) {
+                case 'stats.get':
+                    return $this->okResult($this->toolStats($args));
                 case 'schema.get':
                     return $this->okResult($this->toolSchema($args));
                 case 'records.list':
@@ -699,6 +711,37 @@ class AgentTools {
             }
         }
         return $name;
+    }
+
+    /**
+     * Traffic summary for the assistant and MCP: the same numbers as the
+     * admin dashboard, without the dashboard.
+     */
+    private function toolStats(array $args): array
+    {
+        $days = (int)($args['days'] ?? 7);
+        $days = max(1, min(90, $days));
+
+        $visits = \Core\VisitSession::getSummary($this->db, $days);
+        $summary = \Core\VisitStats::getSummary($this->db, $days);
+
+        return [
+            'period_days'     => $days,
+            'page_views'      => (int)$summary['total_hits'],
+            'visits'          => $visits['visits'],
+            'visitors'        => $visits['visitors'],
+            'bounce_rate'     => $visits['bounce_rate'],
+            'avg_time_sec'    => $visits['avg_duration'],
+            'pages_per_visit' => $visits['pages_per_visit'],
+            'top_pages'       => \Core\VisitStats::getTop($this->db, $days, 10),
+            'entry_pages'     => \Core\VisitSession::getPages($this->db, 'entry', $days, 5),
+            'exit_pages'      => \Core\VisitSession::getPages($this->db, 'exit', $days, 5),
+            'sources'         => \Core\VisitSession::getSources($this->db, $days, 5),
+            'campaigns'       => \Core\VisitSession::getCampaigns($this->db, $days, 5),
+            'events'          => \Core\VisitEvent::getTop($this->db, $days, 10),
+            'errors_404'      => \Core\VisitStats::getErrors($this->db, $days, 10),
+            'by_day'          => \Core\VisitStats::getDaily($this->db, $days),
+        ];
     }
 
     private function okResult($data): array {

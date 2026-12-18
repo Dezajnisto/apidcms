@@ -628,6 +628,12 @@ class FrontController {
             return;
         }
 
+        // Cookie-баннер: записать решение посетителя в серверный журнал
+        if ($path === 'cookie-consent' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            $this->handleCookieConsent();
+            return;
+        }
+
         // Если путь пустой - главная страница
         if (empty($path) || $path === '/') {
             $this->showHomePage();
@@ -1538,6 +1544,55 @@ private function handleFormSubmission() {
             header('Location: ' . $referer);
             exit;
         }
+    }
+
+    /**
+     * Journal the cookie banner decision (152-FZ, art. 9 part 5: the operator
+     * must be able to prove the consent was given, and localStorage in the
+     * visitor's browser is not proof).
+     *
+     * Accepts a JSON body, which the banner sends as text/plain through
+     * sendBeacon() so that no preflight request is needed.
+     */
+    private function handleCookieConsent(): void
+    {
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+
+        $decision = '';
+        $version = '';
+        $pagePath = '';
+
+        $raw = file_get_contents('php://input');
+        $json = json_decode((string)$raw, true);
+        if (is_array($json)) {
+            $decision = (string)($json['decision'] ?? '');
+            $version = (string)($json['version'] ?? '');
+            $pagePath = (string)($json['path'] ?? '');
+        } elseif (!empty($_POST)) {
+            // Plain form fallback (no JavaScript beacon available).
+            $decision = (string)($_POST['decision'] ?? '');
+            $version = (string)($_POST['version'] ?? '');
+            $pagePath = (string)($_POST['path'] ?? '');
+        }
+
+        $ok = \Core\CookieConsent::record(
+            $this->database,
+            $decision,
+            substr($version, 0, 32),
+            $pagePath
+        );
+
+        // The journal is evidence, so it should not live forever either:
+        // purge once a day, on a fraction of the requests.
+        if ($ok && mt_rand(1, 10) === 1) {
+            $retention = (int)($this->getSetting('consent_retention_days') ?: 730);
+            \Core\CookieConsent::cleanupIfDue($this->database, $retention);
+        }
+
+        echo json_encode(['ok' => $ok]);
+        exit;
     }
 
     /**

@@ -42,6 +42,56 @@
         </div>
     </div>
 
+    <!-- Согласия на cookie: журнал решений баннера -->
+    <div class="bg-white rounded-lg shadow-sm border p-6">
+        <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+            <h2 class="text-lg font-semibold text-gray-900">{{ lang('stats.consent_title') }}</h2>
+            <p class="text-xs text-gray-400">{{ lang('stats.consent_hint') }}</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="rounded-lg border p-4">
+                <p class="text-sm text-gray-500">{{ lang('stats.consent_accept') }}</p>
+                <p class="text-2xl font-bold text-green-600">{{ consent.accept|number_format(0, '.', ' ') }}</p>
+            </div>
+            <div class="rounded-lg border p-4">
+                <p class="text-sm text-gray-500">{{ lang('stats.consent_reject') }}</p>
+                <p class="text-2xl font-bold text-gray-700">{{ consent.reject|number_format(0, '.', ' ') }}</p>
+            </div>
+            <div class="rounded-lg border p-4">
+                <p class="text-sm text-gray-500">{{ lang('stats.consent_share') }}</p>
+                <p class="text-2xl font-bold text-blue-600">{{ consent.total > 0 ? consent.accept_share ~ '%' : lang('stats.no_data') }}</p>
+            </div>
+        </div>
+        {% if consent_recent is not empty %}
+        <table class="w-full text-sm mt-5">
+            <thead>
+                <tr class="text-left text-gray-500 border-b">
+                    <th class="pb-2">{{ lang('stats.consent_col_time') }}</th>
+                    <th class="pb-2">{{ lang('stats.consent_col_decision') }}</th>
+                    <th class="pb-2">{{ lang('stats.consent_col_version') }}</th>
+                    <th class="pb-2">{{ lang('stats.consent_col_page') }}</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in consent_recent %}
+                <tr class="border-t hover:bg-gray-50">
+                    <td class="py-2 text-gray-500 whitespace-nowrap">{{ row.created_at }}</td>
+                    <td class="py-2">
+                        {% if row.decision == 'analytics' %}
+                        <span class="text-green-700">{{ lang('stats.consent_analytics') }}</span>
+                        {% else %}
+                        <span class="text-gray-600">{{ lang('stats.consent_necessary') }}</span>
+                        {% endif %}
+                    </td>
+                    <td class="py-2 text-gray-400 font-mono text-xs">{{ row.version }}</td>
+                    <td class="py-2 text-gray-400 font-mono text-xs">{{ row.page_path }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+    </div>
+
     <!-- График по дням -->
     <div class="bg-white rounded-lg shadow-sm border p-6">
         <h2 class="text-lg font-semibold text-gray-900 mb-4">{{ lang('stats.visits_by_day') }}</h2>

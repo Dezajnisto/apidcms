@@ -1,0 +1,199 @@
+{# twig #}
+{#
+  Cookie / analytics consent banner.
+
+  One implementation for every site: the theme only passes the counter id and
+  the legal page URLs. Everything else (texts, storage key, journal endpoint)
+  lives here so a wording change is a one-file change, not twelve.
+
+  Parameters (all optional except metrika_id):
+    metrika_id   - Yandex Metrika counter id; without it the banner is not shown
+    policy_url   - privacy policy page
+    consent_url  - page with the consent text (optional)
+    webvisor     - true to enable Webvisor for visitors who accepted
+    texts        - hash of label overrides, merged over the defaults
+
+  The decision is written twice: localStorage keeps the UI state per browser,
+  POST /cookie-consent keeps the server-side journal that proves consent
+  (152-FZ, art. 9 part 5). Clearing the browser must not erase the evidence.
+
+  Revocation (art. 9 part 2): open any page with the hash #cookie-consent and
+  the banner appears again with the current choice already applied.
+#}
+{% set metrika_id = metrika_id|default(0) %}
+{% set policy_url = policy_url|default('/privacy') %}
+{% set consent_url = consent_url|default('') %}
+{% set webvisor = webvisor is defined ? webvisor : true %}
+{% set banner_version = version|default('2026-12-18') %}
+{% set t = {
+    title: 'Файлы cookie',
+    body: 'Технически необходимые cookie нужны для работы сайта. Аналитические cookie и Яндекс.Метрика подключаются только с вашего согласия.',
+    accept: 'Принять аналитику',
+    reject: 'Только необходимые',
+    details: 'Подробнее',
+    policy: 'Политика конфиденциальности',
+    consent: 'Согласие на аналитику',
+    change: 'Изменить решение'
+} %}
+{% set t = t|merge(texts|default({})) %}
+
+{% if metrika_id %}
+{# JSON with HEX_* flags: a stray </script> or quote inside a text can never
+   break out of the string, so the output is safe for a raw insert. #}
+{% set js_flags = constant('JSON_UNESCAPED_UNICODE') b-or constant('JSON_HEX_TAG')
+    b-or constant('JSON_HEX_AMP') b-or constant('JSON_HEX_APOS') b-or constant('JSON_HEX_QUOT') %}
+{% set js_cfg = {
+    id: metrika_id,
+    version: banner_version,
+    policy: policy_url,
+    consent: consent_url,
+    webvisor: webvisor ? true : false,
+    endpoint: '/cookie-consent'
+} %}
+<script>
+(function () {
+  var CFG = {{ js_cfg|json_encode(js_flags)|raw }};
+  var TEXT = {{ t|json_encode(js_flags)|raw }};
+  var KEY = 'pd_cookie_consent';
+
+  function readConsent() {
+    try {
+      var raw = localStorage.getItem(KEY);
+      if (!raw) { return null; }
+      var saved = JSON.parse(raw);
+      return (saved && saved.version === CFG.version) ? saved : null;
+    } catch (e) { return null; }
+  }
+
+  function saveConsent(analytics) {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({
+        analytics: !!analytics,
+        version: CFG.version,
+        at: new Date().toISOString()
+      }));
+    } catch (e) {}
+  }
+
+  // The journal must survive the page being closed right after the click,
+  // so the beacon is preferred: it is queued by the browser and sent even if
+  // the tab goes away. text/plain keeps the request "simple" (no preflight).
+  function journal(analytics) {
+    var payload = JSON.stringify({
+      decision: analytics ? 'analytics' : 'necessary',
+      version: CFG.version,
+      path: location.pathname
+    });
+    try {
+      if (navigator.sendBeacon) {
+        var blob = new Blob([payload], { type: 'text/plain;charset=UTF-8' });
+        if (navigator.sendBeacon(CFG.endpoint, blob)) { return; }
+      }
+    } catch (e) {}
+    try {
+      fetch(CFG.endpoint, {
+        method: 'POST',
+        body: payload,
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        keepalive: true,
+        credentials: 'same-origin'
+      });
+    } catch (e) {}
+  }
+
+  function loadMetrika() {
+    if (window.__pdMetrikaLoaded) { return; }
+    window.__pdMetrikaLoaded = true;
+    (function (m, e, t, r, i, k, a) {
+      m[i] = m[i] || function () { (m[i].a = m[i].a || []).push(arguments); };
+      m[i].l = 1 * new Date();
+      for (var j = 0; j < document.scripts.length; j++) {
+        if (document.scripts[j].src === r) { return; }
+      }
+      k = e.createElement(t); a = e.getElementsByTagName(t)[0];
+      k.async = 1; k.src = r; a.parentNode.insertBefore(k, a);
+    })(window, document, 'script', 'https://mc.yandex.ru/metrika/tag.js?id=' + CFG.id, 'ym');
+    ym(CFG.id, 'init', {
+      ssr: true,
+      webvisor: CFG.webvisor,
+      clickmap: true,
+      ecommerce: 'dataLayer',
+      referrer: document.referrer,
+      url: location.href,
+      accurateTrackBounce: true,
+      trackLinks: true
+    });
+  }
+
+  var saved = readConsent();
+  if (saved && saved.analytics) { loadMetrika(); }
+
+  function showBanner() {
+    if (document.getElementById('pd-cookie-banner')) { return; }
+    var wrap = document.createElement('div');
+    wrap.id = 'pd-cookie-banner';
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', TEXT.title);
+    wrap.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483000;width:calc(100% - 24px);max-width:720px;background:#111827;color:#f9fafb;border-radius:14px;padding:16px 18px;box-shadow:0 12px 40px rgba(0,0,0,.35);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;';
+    wrap.innerHTML =
+      '<div style="font-weight:700;font-size:15px;margin:0 0 6px"></div>' +
+      '<div style="margin:0 0 10px;color:#d1d5db"></div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px">' +
+        '<button type="button" data-pd-accept style="border:0;border-radius:9px;padding:9px 14px;font-weight:600;cursor:pointer;background:#22c55e;color:#052e16"></button>' +
+        '<button type="button" data-pd-reject style="border:1px solid #4b5563;border-radius:9px;padding:9px 14px;font-weight:600;cursor:pointer;background:transparent;color:#f9fafb"></button>' +
+      '</div>' +
+      '<div style="font-size:12px;color:#9ca3af"></div>';
+
+    // Text goes in through textContent: the strings come from the template
+    // and must never be able to inject markup.
+    var nodes = wrap.children;
+    nodes[0].textContent = TEXT.title;
+    nodes[1].textContent = TEXT.body;
+    var accept = wrap.querySelector('[data-pd-accept]');
+    var reject = wrap.querySelector('[data-pd-reject]');
+    accept.textContent = TEXT.accept;
+    reject.textContent = TEXT.reject;
+
+    var links = nodes[3];
+    links.appendChild(document.createTextNode(TEXT.details + ': '));
+    var policy = document.createElement('a');
+    policy.href = CFG.policy;
+    policy.style.color = '#93c5fd';
+    policy.textContent = TEXT.policy;
+    links.appendChild(policy);
+    if (CFG.consent) {
+      links.appendChild(document.createTextNode(' \u00b7 '));
+      var consent = document.createElement('a');
+      consent.href = CFG.consent;
+      consent.style.color = '#93c5fd';
+      consent.textContent = TEXT.consent;
+      links.appendChild(consent);
+    }
+
+    accept.addEventListener('click', function () {
+      saveConsent(true);
+      journal(true);
+      wrap.remove();
+      loadMetrika();
+    });
+    reject.addEventListener('click', function () {
+      saveConsent(false);
+      journal(false);
+      wrap.remove();
+    });
+
+    document.body.appendChild(wrap);
+  }
+
+  // Revocation path: #cookie-consent re-opens the banner on any page.
+  function wantsChange() {
+    return location.hash === '#cookie-consent' || location.hash === '#cookies';
+  }
+
+  if (!saved || wantsChange()) {
+    if (document.body) { showBanner(); }
+    else { document.addEventListener('DOMContentLoaded', showBanner); }
+  }
+})();
+</script>
+{% endif %}

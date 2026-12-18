@@ -22,6 +22,16 @@ class StatsController extends BaseController
             $daily = [];
         }
 
+        // Cookie consent journal: proof of consent (152-FZ, art. 9 part 5).
+        // Independent from VisitStats: it exists even when visit stats are off.
+        try {
+            $consent = \Core\CookieConsent::getStats($this->db, $days);
+            $consentRecent = \Core\CookieConsent::getRecent($this->db, 15);
+        } catch (\Throwable $e) {
+            $consent = ['accept' => 0, 'reject' => 0, 'total' => 0, 'accept_share' => 0];
+            $consentRecent = [];
+        }
+
         // Максимум для графика
         $maxDaily = 1;
         foreach ($daily as $d) {
@@ -39,6 +49,8 @@ class StatsController extends BaseController
             'daily' => $daily,
             'max_daily' => $maxDaily,
             'day_names' => $dayNames,
+            'consent' => $consent,
+            'consent_recent' => $consentRecent,
         ]);
     }
 }
